@@ -319,7 +319,8 @@ pub trait LayerAccess: Sized {
 
     /// Returns the number of features in this layer, even if it requires expensive calculation.
     ///
-    /// Some drivers will actually scan the entire layer once to count objects.
+    /// Some drivers scan the layer to count features, which can change the read cursor.
+    /// Call [`reset_feature_reading`](LayerAccess::reset_feature_reading) before reading from the start.
     ///
     /// The returned count takes the [spatial filter](`Layer::set_spatial_filter`) into account.
     /// For dynamic databases the count may not be exact.
@@ -331,7 +332,8 @@ pub trait LayerAccess: Sized {
     /// efficiently.
     ///
     /// For some drivers, it would be expensive to establish the feature count, in which case
-    /// [`None`] will be returned.
+    /// [`None`] will be returned. As with [`feature_count`](LayerAccess::feature_count), the
+    /// driver may change the read cursor when calculating the count.
     ///
     /// The returned count takes the [spatial filter](`Layer::set_spatial_filter`) into account.
     /// For dynamic databases the count may not be exact.
@@ -880,6 +882,39 @@ mod tests {
         with_layer("roads.geojson", |layer| {
             assert_eq!(layer.try_feature_count(), Some(21));
         });
+    }
+
+    #[test]
+    fn test_filtered_filegdb_feature_iteration() -> Result<()> {
+        let Ok(driver) = DriverManager::get_driver_by_name("OpenFileGDB") else {
+            return Ok(());
+        };
+        let path = TempFixture::empty("features.gdb");
+        {
+            let mut dataset = driver.create_vector_only(&path)?;
+            let srs = SpatialRef::from_epsg(4326)?;
+            let mut layer = dataset.create_layer(LayerOptions {
+                name: "points",
+                srs: Some(&srs),
+                ty: OGRwkbGeometryType::wkbPoint,
+                ..Default::default()
+            })?;
+            for x in 0..4 {
+                layer.create_feature(Geometry::from_wkt(&format!("POINT ({x} 0)"))?)?;
+            }
+        }
+        let dataset = Dataset::open(&path)?;
+        let mut layer = dataset.into_layer(0)?;
+        layer.set_spatial_filter_rect(0.5, -1.0, 2.5, 1.0);
+        assert_eq!(layer.feature_count(), 2);
+        layer.reset_feature_reading();
+        assert_eq!(layer.features().count(), 2);
+        let mut features = layer.owned_features();
+        assert_eq!(features.as_mut().next().and_then(|f| f.fid()), Some(2));
+        let mut layer = features.into_layer();
+        let remaining: Vec<_> = layer.features().filter_map(|f| f.fid()).collect();
+        assert_eq!(remaining, [3]);
+        Ok(())
     }
 
     #[test]

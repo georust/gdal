@@ -23,6 +23,7 @@
 //!     let mut layer = dataset.layer(l)?;
 //!     let feature_count = layer.feature_count();
 //!     println!("  Layer {l}, name='{}', features={}", layer.name(), feature_count);
+//!     layer.reset_feature_reading();
 //!     for feature in layer.features() {
 //!         // The fid is important in cases where the vector dataset is large can you
 //!         // need random access.
