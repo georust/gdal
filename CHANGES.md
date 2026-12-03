@@ -13,6 +13,10 @@
   - Bump bundled GDAL to 3.13 ([#724](https://github.com/georust/gdal/pull/724))
   - Add bindings for VRT APIs to gdal-sys ([#706](https://github.com/georust/gdal/pull/706))
 
+### Fixed
+
+  - Avoid consuming the read cursor when iterating spatially filtered OpenFileGDB layers ([#708](https://github.com/georust/gdal/issues/708)).
+
 ## 0.19
 
 ### Breaking
