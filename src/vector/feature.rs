@@ -9,7 +9,7 @@ use gdal_sys::{OGRErr, OGRFeatureH, OGRFieldType, OGRLayerH};
 
 use crate::utils::{_last_null_pointer_err, _string, _string_array};
 use crate::vector::geometry::Geometry;
-use crate::vector::{Defn, LayerAccess, OwnedLayer};
+use crate::vector::{Defn, LayerAccess, LayerCaps, OwnedLayer};
 
 use crate::errors::*;
 
@@ -665,6 +665,15 @@ impl Drop for Feature<'_> {
     }
 }
 
+fn feature_count_hint(layer: &impl LayerAccess) -> Option<usize> {
+    // Even a non-forced count can consume the read cursor when a spatial filter is active.
+    if layer.has_capability(LayerCaps::OLCFastFeatureCount) {
+        layer.try_feature_count().and_then(|n| n.try_into().ok())
+    } else {
+        None
+    }
+}
+
 pub struct FeatureIterator<'a> {
     defn: &'a Defn,
     c_layer: OGRLayerH,
@@ -695,7 +704,7 @@ impl<'a> Iterator for FeatureIterator<'a> {
 impl<'a> FeatureIterator<'a> {
     pub(crate) fn _with_layer<L: LayerAccess>(layer: &'a L) -> Self {
         let defn = layer.defn();
-        let size_hint = layer.try_feature_count().and_then(|s| s.try_into().ok());
+        let size_hint = feature_count_hint(layer);
         Self {
             c_layer: unsafe { layer.c_layer() },
             size_hint,
@@ -749,7 +758,7 @@ where
 
 impl OwnedFeatureIterator {
     pub(crate) fn _with_layer(layer: OwnedLayer) -> Self {
-        let size_hint = layer.try_feature_count().and_then(|s| s.try_into().ok());
+        let size_hint = feature_count_hint(&layer);
         Self {
             layer: Some(layer),
             size_hint,
