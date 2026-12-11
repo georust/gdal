@@ -1,11 +1,11 @@
 use crate::DriverManager;
 use crate::dataset::Dataset;
-use crate::errors::Result;
+use crate::errors::{GdalError, Result};
 use crate::metadata::Metadata;
 use crate::raster::rasterband::ResampleAlg;
 use crate::raster::{
-    ByteBuffer, ColorEntry, ColorInterpretation, ColorTable, GdalDataType, RasterCreationOptions,
-    StatisticsAll, StatisticsMinMax,
+    ByteBuffer, ColorEntry, ColorInterpretation, ColorTable, FloatingPointWindow, GdalDataType,
+    RasterCreationOptions, RasterIOOptions, StatisticsAll, StatisticsMinMax,
 };
 use crate::test_utils::{TempFixture, fixture};
 use crate::vsi::unlink_mem_file;
@@ -62,6 +62,116 @@ fn test_read_raster() {
     rb.read_into_slice((20, 30), (2, 3), (2, 3), buf.data_mut(), None)
         .unwrap();
     assert_eq!(buf.data(), vec!(7, 7, 7, 10, 8, 12));
+}
+
+#[test]
+fn test_read_raster_with_floating_point_window() {
+    let dataset = Dataset::open(fixture("tinymarble.tif")).unwrap();
+    let rb = dataset.rasterband(1).unwrap();
+    let options = RasterIOOptions::default();
+    let read = |window: FloatingPointWindow| {
+        let rv = rb
+            .read_floating_point_window_as::<u8>(window, (2, 3), &options)
+            .unwrap();
+
+        let mut buf = vec![0; 6];
+        rb.read_floating_point_window_into_slice(window, (2, 3), &mut buf, &options)
+            .unwrap();
+        assert_eq!(rv.data(), buf);
+        rv
+    };
+
+    // a window on whole pixels reads the same as without a floating-point window
+    let aligned = read(FloatingPointWindow::new(20.0, 30.0, 2.0, 3.0).unwrap());
+    assert_eq!(aligned.data(), vec!(7, 7, 7, 10, 8, 12));
+
+    // the nearest neighbour of the buffer pixels' centers 21.25, 22.25 and 31.25, 32.25, 33.25
+    let shifted = read(FloatingPointWindow::new(20.75, 30.75, 2.0, 3.0).unwrap());
+    let expected = rb.read_as::<u8>((21, 31), (2, 3), (2, 3), None).unwrap();
+    assert_eq!(shifted.data(), expected.data());
+    assert_ne!(
+        shifted.data(),
+        aligned.data(),
+        "the window must shift the pixels"
+    );
+}
+
+#[test]
+fn test_read_raster_with_floating_point_window_outside_band() {
+    let dataset = Dataset::open(fixture("tinymarble.tif")).unwrap();
+    let rb = dataset.rasterband(1).unwrap();
+    let options = RasterIOOptions::default();
+    let (width, height) = rb.size();
+    let (width, height) = (width as f64, height as f64);
+
+    // up to the edge
+    for window in [
+        FloatingPointWindow::new(width - 1.4, 0.0, 1.4, 1.0).unwrap(),
+        FloatingPointWindow::new(0.0, height - 1.4, 1.0, 1.4).unwrap(),
+    ] {
+        rb.read_floating_point_window_as::<u8>(window, (1, 1), &options)
+            .unwrap();
+        rb.read_floating_point_window_into_slice(window, (1, 1), &mut [0u8], &options)
+            .unwrap();
+    }
+
+    // past the edge, while the integer window lies inside the band
+    for window in [
+        FloatingPointWindow::new(width - 1.0, 0.0, 1.4, 1.0).unwrap(),
+        FloatingPointWindow::new(0.0, height - 1.0, 1.0, 1.4).unwrap(),
+    ] {
+        assert!(matches!(
+            rb.read_floating_point_window_as::<u8>(window, (1, 1), &options),
+            Err(GdalError::BadArgument(_))
+        ));
+        assert!(matches!(
+            rb.read_floating_point_window_into_slice(window, (1, 1), &mut [0u8], &options),
+            Err(GdalError::BadArgument(_))
+        ));
+    }
+}
+
+#[test]
+fn test_floating_point_window_integer_window() {
+    for (window, expected) in [
+        ((20.75, 30.75, 2.0, 3.0), ((20, 30), (2, 3))),
+        ((10.0, 20.0, 2.5, 1.4), ((10, 20), (3, 1))),
+        ((10.9, 20.1, 2.6, 1.5), ((10, 20), (3, 2))),
+        // never empty
+        ((0.2, 0.2, 0.3, 0.3), ((0, 0), (1, 1))),
+    ] {
+        let (x_off, y_off, x_size, y_size) = window;
+        let integer_window = FloatingPointWindow::new(x_off, y_off, x_size, y_size)
+            .unwrap()
+            .integer_window();
+        assert_eq!(integer_window, expected);
+
+        // the constraints of GDALRasterIOExtraArg
+        let ((n_x_off, n_y_off), (n_x_size, n_y_size)) = integer_window;
+        assert!(x_off - (n_x_off as f64) < 1.0 && y_off - (n_y_off as f64) < 1.0);
+        assert!((n_x_size as f64) - x_size < 1.0 && (n_y_size as f64) - y_size < 1.0);
+    }
+}
+
+#[test]
+fn test_floating_point_window_rejects_invalid_values() {
+    for (x_off, y_off, x_size, y_size) in [
+        (f64::NAN, 0.0, 1.0, 1.0),
+        (0.0, f64::INFINITY, 1.0, 1.0),
+        (-0.5, 0.0, 1.0, 1.0),
+        (0.0, 0.0, 0.0, 1.0),
+        (0.0, 0.0, 1.0, -1.0),
+        (0.0, 0.0, f64::NAN, 1.0),
+        (0.0, 0.0, 1.0, f64::INFINITY),
+    ] {
+        assert!(
+            matches!(
+                FloatingPointWindow::new(x_off, y_off, x_size, y_size),
+                Err(GdalError::BadArgument(_))
+            ),
+            "({x_off}, {y_off}, {x_size}, {y_size}) must be rejected"
+        );
+    }
 }
 
 #[test]
