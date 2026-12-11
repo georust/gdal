@@ -13,7 +13,38 @@ fn test_error_handler() {
 
     use_error_handler();
 
+    debug_message_below_pushed_handler();
+
     error_handler_interleaved();
+}
+
+/// A pushed handler that does not catch debug messages (as drivers do while `/vsicurl/` logs)
+/// passes them on to ours. Before GDAL 3.12.4 our handler then could not fetch its user data.
+fn debug_message_below_pushed_handler() {
+    let errors: Arc<Mutex<Vec<(CplErrType, i32, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let errors_clone = errors.clone();
+    config::set_error_handler(move |a, b, c| {
+        errors_clone.lock().unwrap().push((a, b, c.to_string()));
+    });
+    config::set_config_option("CPL_DEBUG", "ON").unwrap();
+
+    let category = CString::new("TEST").unwrap();
+    let msg = CString::new("baz").unwrap();
+    unsafe {
+        gdal_sys::CPLPushErrorHandler(Some(gdal_sys::CPLQuietErrorHandler));
+        gdal_sys::CPLSetCurrentErrorHandlerCatchDebug(0);
+        gdal_sys::CPLDebug(category.as_ptr(), msg.as_ptr());
+        gdal_sys::CPLPopErrorHandler();
+    }
+
+    config::clear_config_option("CPL_DEBUG").unwrap();
+    config::remove_error_handler();
+
+    let result = errors.lock().unwrap().clone();
+    assert_eq!(
+        result,
+        vec![(CplErrType::Debug, 0, "TEST: baz".to_string())]
+    );
 }
 
 fn use_error_handler() {
