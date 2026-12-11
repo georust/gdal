@@ -1,7 +1,6 @@
 use std::ffi::{CString, c_int, c_void};
 use std::fmt::{Debug, Display, Formatter};
 use std::marker::PhantomData;
-use std::num::NonZeroUsize;
 use std::str::FromStr;
 
 use gdal_sys::{
@@ -300,9 +299,10 @@ impl From<RasterIOExtraArg> for GDALRasterIOExtraArg {
 
 /// A read window with sub-pixel precision, in pixels of the band.
 ///
-/// GDAL samples the source pixels from this window instead of the integer window of a read, e.g.
-/// the pixel under the center of every buffer pixel for [`ResampleAlg::NearestNeighbour`].
-/// The integer window of the read must still be given, see [`FloatingPointWindow::integer_window`].
+/// GDAL samples the source pixels from this window instead of from a window on whole pixels,
+/// e.g. the pixel under the center of every buffer pixel for [`ResampleAlg::NearestNeighbour`].
+/// Read with it using [`RasterBand::read_floating_point_window_as`] or
+/// [`RasterBand::read_floating_point_window_into_slice`].
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct FloatingPointWindow {
     x_off: f64,
@@ -355,7 +355,7 @@ impl FloatingPointWindow {
         self.y_size
     }
 
-    /// The integer window of a read with this floating-point window, as `(window, window_size)`.
+    /// The integer window that GDAL requires alongside this window, as `(window, window_size)`.
     ///
     /// GDAL requires `x_off - window.0 < 1` and `window_size.0 - x_size < 1` (and the same for
     /// `y`), see `GDALRasterIOExtraArg`. The offset is rounded down and the size is rounded to the
@@ -363,12 +363,11 @@ impl FloatingPointWindow {
     /// `GDALRasterBand::ReadRaster(…, double dfXOff, double dfYOff, double dfXSize, double dfYSize, …)`
     /// (`gdalrasterband.cpp`): `static_cast<int>(dfXOff)` and
     /// `std::max(1, static_cast<int>(dfXSize + 0.5))`.
-    pub fn integer_window(&self) -> ((isize, isize), (NonZeroUsize, NonZeroUsize)) {
-        let size = |size: f64| {
-            NonZeroUsize::new((size + 0.5).floor() as usize).unwrap_or(NonZeroUsize::MIN)
-        };
+    pub(crate) fn integer_window(&self) -> ((isize, isize), (usize, usize)) {
+        // `as` truncates, which rounds down the non-negative values
+        let size = |size: f64| ((size + 0.5) as usize).max(1);
         (
-            (self.x_off.floor() as isize, self.y_off.floor() as isize),
+            (self.x_off as isize, self.y_off as isize),
             (size(self.x_size), size(self.y_size)),
         )
     }
@@ -382,8 +381,6 @@ impl FloatingPointWindow {
 pub struct RasterIOOptions {
     /// The resample algorithm used for the interpolation. Default: `NearestNeighbour`.
     pub resample_alg: Option<ResampleAlg>,
-    /// The window to sample the source pixels from, if it does not lie on whole pixels.
-    pub floating_point_window: Option<FloatingPointWindow>,
 }
 
 impl RasterIOOptions {
@@ -393,22 +390,15 @@ impl RasterIOOptions {
         self
     }
 
-    /// Sets the window to sample the source pixels from.
-    pub fn with_floating_point_window(mut self, window: FloatingPointWindow) -> Self {
-        self.floating_point_window = Some(window);
-        self
-    }
-}
-
-impl From<&RasterIOOptions> for GDALRasterIOExtraArg {
-    fn from(options: &RasterIOOptions) -> Self {
+    fn to_extra_arg(
+        self,
+        floating_point_window: Option<&FloatingPointWindow>,
+    ) -> GDALRasterIOExtraArg {
         let mut arg = RasterIOExtraArg {
-            e_resample_alg: options
-                .resample_alg
-                .unwrap_or(ResampleAlg::NearestNeighbour),
+            e_resample_alg: self.resample_alg.unwrap_or(ResampleAlg::NearestNeighbour),
             ..Default::default()
         };
-        if let Some(window) = options.floating_point_window {
+        if let Some(window) = floating_point_window {
             arg.b_floating_point_window_validity = 1;
             arg.df_x_off = window.x_off;
             arg.df_y_off = window.y_off;
@@ -519,7 +509,6 @@ impl<'a> RasterBand<'a> {
     ) -> Result<()> {
         let options = RasterIOOptions {
             resample_alg: e_resample_alg,
-            ..Default::default()
         };
         self.read_into_slice_with_options(window, window_size, size, buffer, &options)
     }
@@ -532,9 +521,32 @@ impl<'a> RasterBand<'a> {
     /// * `window_size` - the window size (GDAL will interpolate data if window_size != buffer_size)
     /// * `size` - the desired size to read
     /// * `buffer` - a slice to hold the data (length must equal product of size parameter)
-    /// * `options` - the resample algorithm and the floating-point window. If there is a
-    ///   floating-point window, `window` and `window_size` must match it, see
-    ///   [`FloatingPointWindow::integer_window`].
+    /// * `options` - further options, e.g. the resample algorithm
+    pub fn read_into_slice_with_options<T: Copy + GdalType>(
+        &self,
+        window: (isize, isize),
+        window_size: (usize, usize),
+        size: (usize, usize),
+        buffer: &mut [T],
+        options: &RasterIOOptions,
+    ) -> Result<()> {
+        self.read_into_slice_with_extra_arg(
+            window,
+            window_size,
+            size,
+            buffer,
+            options.to_extra_arg(None),
+        )
+    }
+
+    /// Read data from a [`FloatingPointWindow`] of this band into a slice, where `T` implements
+    /// [`GdalType`].
+    ///
+    /// # Arguments
+    /// * `window` - the window with sub-pixel precision
+    /// * `size` - the desired size to read
+    /// * `buffer` - a slice to hold the data (length must equal product of size parameter)
+    /// * `options` - further options, e.g. the resample algorithm
     ///
     /// # Example
     ///
@@ -546,58 +558,48 @@ impl<'a> RasterBand<'a> {
     /// let band1 = dataset.rasterband(1)?;
     /// // a window 2.5 pixels wide, sampled into a buffer of 5 pixels
     /// let window = FloatingPointWindow::new(10.0, 20.0, 2.5, 1.0)?;
-    /// let (offset, (width, height)) = window.integer_window();
-    /// let options = RasterIOOptions::default().with_floating_point_window(window);
     /// let mut buf = vec![0u8; 5];
-    /// band1.read_into_slice_with_options::<u8>(
-    ///     offset,
-    ///     (width.get(), height.get()),
+    /// band1.read_floating_point_window_into_slice::<u8>(
+    ///     window,
     ///     (5, 1),
     ///     &mut buf,
-    ///     &options,
+    ///     &RasterIOOptions::default(),
     /// )?;
     /// # Ok(())
     /// # }
     /// ```
-    pub fn read_into_slice_with_options<T: Copy + GdalType>(
+    pub fn read_floating_point_window_into_slice<T: Copy + GdalType>(
+        &self,
+        window: FloatingPointWindow,
+        size: (usize, usize),
+        buffer: &mut [T],
+        options: &RasterIOOptions,
+    ) -> Result<()> {
+        let (offset, window_size) = window.integer_window();
+        self.read_into_slice_with_extra_arg(
+            offset,
+            window_size,
+            size,
+            buffer,
+            options.to_extra_arg(Some(&window)),
+        )
+    }
+
+    fn read_into_slice_with_extra_arg<T: Copy + GdalType>(
         &self,
         window: (isize, isize),
         window_size: (usize, usize),
         size: (usize, usize),
         buffer: &mut [T],
-        options: &RasterIOOptions,
+        extra_arg: GDALRasterIOExtraArg,
     ) -> Result<()> {
         let pixels = size.0 * size.1;
         if buffer.len() != pixels {
             return Err(GdalError::BufferSizeMismatch(buffer.len(), size));
         }
 
-        let mut options: GDALRasterIOExtraArg = options.into();
-
-        let options_ptr: *mut GDALRasterIOExtraArg = &mut options;
-
-        let rv = unsafe {
-            gdal_sys::GDALRasterIOEx(
-                self.c_rasterband,
-                GDALRWFlag::GF_Read,
-                window.0.try_into()?,
-                window.1.try_into()?,
-                window_size.0.try_into()?,
-                window_size.1.try_into()?,
-                buffer.as_mut_ptr() as *mut c_void,
-                size.0.try_into()?,
-                size.1.try_into()?,
-                T::gdal_ordinal(),
-                0,
-                0,
-                options_ptr,
-            )
-        };
-        if rv != CPLErr::CE_None {
-            return Err(_last_cpl_err(rv));
-        }
-
-        Ok(())
+        // Safety: the buffer holds exactly `size.0 * size.1` elements
+        unsafe { self.read_raw(window, window_size, size, buffer.as_mut_ptr(), extra_arg) }
     }
 
     /// Read a [`Buffer<T>`] from this band, where `T` implements [`GdalType`].
@@ -633,7 +635,6 @@ impl<'a> RasterBand<'a> {
     ) -> Result<Buffer<T>> {
         let options = RasterIOOptions {
             resample_alg: e_resample_alg,
-            ..Default::default()
         };
         self.read_as_with_options(window, window_size, shape, &options)
     }
@@ -645,9 +646,24 @@ impl<'a> RasterBand<'a> {
     /// * `window` - the window position from top left
     /// * `window_size` - the window size (GDAL will interpolate data if `window_size` != `buffer_size`)
     /// * `buffer_size` - the desired size of the 'Buffer'
-    /// * `options` - the resample algorithm and the floating-point window. If there is a
-    ///   floating-point window, `window` and `window_size` must match it, see
-    ///   [`FloatingPointWindow::integer_window`].
+    /// * `options` - further options, e.g. the resample algorithm
+    pub fn read_as_with_options<T: Copy + GdalType>(
+        &self,
+        window: (isize, isize),
+        window_size: (usize, usize),
+        shape: (usize, usize),
+        options: &RasterIOOptions,
+    ) -> Result<Buffer<T>> {
+        self.read_as_with_extra_arg(window, window_size, shape, options.to_extra_arg(None))
+    }
+
+    /// Read a [`Buffer<T>`] from a [`FloatingPointWindow`] of this band, where `T` implements
+    /// [`GdalType`].
+    ///
+    /// # Arguments
+    /// * `window` - the window with sub-pixel precision
+    /// * `buffer_size` - the desired size of the 'Buffer'
+    /// * `options` - further options, e.g. the resample algorithm
     ///
     /// # Example
     ///
@@ -659,37 +675,65 @@ impl<'a> RasterBand<'a> {
     /// let band1 = dataset.rasterband(1)?;
     /// // a window 2.5 pixels wide, sampled into a buffer of 5 pixels
     /// let window = FloatingPointWindow::new(10.0, 20.0, 2.5, 1.0)?;
-    /// let (offset, (width, height)) = window.integer_window();
-    /// let options = RasterIOOptions::default().with_floating_point_window(window);
-    /// let buf = band1.read_as_with_options::<u8>(
-    ///     offset,
-    ///     (width.get(), height.get()),
+    /// let buf = band1.read_floating_point_window_as::<u8>(
+    ///     window,
     ///     (5, 1),
-    ///     &options,
+    ///     &RasterIOOptions::default(),
     /// )?;
     /// assert_eq!(buf.shape(), (5, 1));
     /// # Ok(())
     /// # }
     /// ```
-    pub fn read_as_with_options<T: Copy + GdalType>(
+    pub fn read_floating_point_window_as<T: Copy + GdalType>(
+        &self,
+        window: FloatingPointWindow,
+        shape: (usize, usize),
+        options: &RasterIOOptions,
+    ) -> Result<Buffer<T>> {
+        let (offset, window_size) = window.integer_window();
+        self.read_as_with_extra_arg(
+            offset,
+            window_size,
+            shape,
+            options.to_extra_arg(Some(&window)),
+        )
+    }
+
+    fn read_as_with_extra_arg<T: Copy + GdalType>(
         &self,
         window: (isize, isize),
         window_size: (usize, usize),
         shape: (usize, usize),
-        options: &RasterIOOptions,
+        extra_arg: GDALRasterIOExtraArg,
     ) -> Result<Buffer<T>> {
         let pixels = shape.0 * shape.1;
         let mut data: Vec<T> = Vec::with_capacity(pixels);
-
-        let mut options: GDALRasterIOExtraArg = options.into();
-
-        let options_ptr: *mut GDALRasterIOExtraArg = &mut options;
 
         // Safety: the GDALRasterIOEx writes
         // exactly pixel elements into the slice, before we
         // read from this slice. This paradigm is suggested
         // in the rust std docs
         // (https://doc.rust-lang.org/std/vec/struct.Vec.html#examples-18)
+        unsafe {
+            self.read_raw(window, window_size, shape, data.as_mut_ptr(), extra_arg)?;
+            data.set_len(pixels);
+        };
+
+        Ok(Buffer::new(shape, data))
+    }
+
+    /// Reads `size.0 * size.1` elements of `T` from the window into `data`.
+    ///
+    /// # Safety
+    /// `data` must be valid for writing `size.0 * size.1` elements of `T`.
+    unsafe fn read_raw<T: Copy + GdalType>(
+        &self,
+        window: (isize, isize),
+        window_size: (usize, usize),
+        size: (usize, usize),
+        data: *mut T,
+        mut extra_arg: GDALRasterIOExtraArg,
+    ) -> Result<()> {
         let rv = unsafe {
             gdal_sys::GDALRasterIOEx(
                 self.c_rasterband,
@@ -698,24 +742,20 @@ impl<'a> RasterBand<'a> {
                 window.1.try_into()?,
                 window_size.0.try_into()?,
                 window_size.1.try_into()?,
-                data.as_mut_ptr() as *mut c_void,
-                shape.0.try_into()?,
-                shape.1.try_into()?,
+                data as *mut c_void,
+                size.0.try_into()?,
+                size.1.try_into()?,
                 T::gdal_ordinal(),
                 0,
                 0,
-                options_ptr,
+                &mut extra_arg,
             )
         };
         if rv != CPLErr::CE_None {
             return Err(_last_cpl_err(rv));
         }
 
-        unsafe {
-            data.set_len(pixels);
-        };
-
-        Ok(Buffer::new(shape, data))
+        Ok(())
     }
 
     /// Read the full band as a [`Buffer<T>`], where `T` implements [`GdalType`].

@@ -68,16 +68,14 @@ fn test_read_raster() {
 fn test_read_raster_with_floating_point_window() {
     let dataset = Dataset::open(fixture("tinymarble.tif")).unwrap();
     let rb = dataset.rasterband(1).unwrap();
+    let options = RasterIOOptions::default();
     let read = |window: FloatingPointWindow| {
-        let (offset, (width, height)) = window.integer_window();
-        let size = (width.get(), height.get());
-        let options = RasterIOOptions::default().with_floating_point_window(window);
         let rv = rb
-            .read_as_with_options::<u8>(offset, size, (2, 3), &options)
+            .read_floating_point_window_as::<u8>(window, (2, 3), &options)
             .unwrap();
 
         let mut buf = vec![0; 6];
-        rb.read_into_slice_with_options(offset, size, (2, 3), &mut buf, &options)
+        rb.read_floating_point_window_into_slice(window, (2, 3), &mut buf, &options)
             .unwrap();
         assert_eq!(rv.data(), buf);
         rv
@@ -100,23 +98,24 @@ fn test_read_raster_with_floating_point_window() {
 
 #[test]
 fn test_floating_point_window_integer_window() {
-    let integer_window = |window: FloatingPointWindow| {
-        let (offset, (width, height)) = window.integer_window();
-        (offset, (width.get(), height.get()))
-    };
-    assert_eq!(
-        integer_window(FloatingPointWindow::new(20.75, 30.75, 2.0, 3.0).unwrap()),
-        ((20, 30), (2, 3))
-    );
-    assert_eq!(
-        integer_window(FloatingPointWindow::new(10.0, 20.0, 2.5, 1.4).unwrap()),
-        ((10, 20), (3, 1))
-    );
-    // never empty
-    assert_eq!(
-        integer_window(FloatingPointWindow::new(0.2, 0.2, 0.3, 0.3).unwrap()),
-        ((0, 0), (1, 1))
-    );
+    for (window, expected) in [
+        ((20.75, 30.75, 2.0, 3.0), ((20, 30), (2, 3))),
+        ((10.0, 20.0, 2.5, 1.4), ((10, 20), (3, 1))),
+        ((10.9, 20.1, 2.6, 1.5), ((10, 20), (3, 2))),
+        // never empty
+        ((0.2, 0.2, 0.3, 0.3), ((0, 0), (1, 1))),
+    ] {
+        let (x_off, y_off, x_size, y_size) = window;
+        let integer_window = FloatingPointWindow::new(x_off, y_off, x_size, y_size)
+            .unwrap()
+            .integer_window();
+        assert_eq!(integer_window, expected);
+
+        // the constraints of GDALRasterIOExtraArg
+        let ((n_x_off, n_y_off), (n_x_size, n_y_size)) = integer_window;
+        assert!(x_off - (n_x_off as f64) < 1.0 && y_off - (n_y_off as f64) < 1.0);
+        assert!((n_x_size as f64) - x_size < 1.0 && (n_y_size as f64) - y_size < 1.0);
+    }
 }
 
 #[test]
