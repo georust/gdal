@@ -378,7 +378,7 @@ impl FloatingPointWindow {
 #[derive(Debug, Copy, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct RasterIOOptions {
-    /// The resample algorithm used for the interpolation. Default: `NearestNeighbor`.
+    /// The resample algorithm used for the interpolation. Default: `NearestNeighbour`.
     pub resample_alg: Option<ResampleAlg>,
     /// The window to sample the source pixels from, if it does not lie on whole pixels.
     pub floating_point_window: Option<FloatingPointWindow>,
@@ -489,7 +489,7 @@ impl<'a> RasterBand<'a> {
     /// * `window_size` - the window size (GDAL will interpolate data if window_size != buffer_size)
     /// * `size` - the desired size to read
     /// * `buffer` - a slice to hold the data (length must equal product of size parameter)
-    /// * `e_resample_alg` - the resample algorithm used for the interpolation. Default: `NearestNeighbor`.
+    /// * `e_resample_alg` - the resample algorithm used for the interpolation. Default: `NearestNeighbour`.
     ///
     /// # Example
     ///
@@ -604,7 +604,7 @@ impl<'a> RasterBand<'a> {
     /// * `window` - the window position from top left
     /// * `window_size` - the window size (GDAL will interpolate data if `window_size` != `buffer_size`)
     /// * `buffer_size` - the desired size of the 'Buffer'
-    /// * `e_resample_alg` - the resample algorithm used for the interpolation. Default: `NearestNeighbor`.
+    /// * `e_resample_alg` - the resample algorithm used for the interpolation. Default: `NearestNeighbour`.
     ///
     /// # Example
     ///
