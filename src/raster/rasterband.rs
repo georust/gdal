@@ -358,9 +358,11 @@ impl FloatingPointWindow {
     /// The integer window of a read with this floating-point window, as `(window, window_size)`.
     ///
     /// GDAL requires `x_off - window.0 < 1` and `window_size.0 - x_size < 1` (and the same for
-    /// `y`), see `GDALRasterIOExtraArg`. This method computes the window as GDAL does itself for
-    /// the sources of VRT datasets: the offset is rounded down and the size is rounded to the
-    /// nearest integer, but is at least 1.
+    /// `y`), see `GDALRasterIOExtraArg`. The offset is rounded down and the size is rounded to the
+    /// nearest integer, but is at least 1, as GDAL does itself in
+    /// `GDALRasterBand::ReadRaster(…, double dfXOff, double dfYOff, double dfXSize, double dfYSize, …)`
+    /// (`gdalrasterband.cpp`): `static_cast<int>(dfXOff)` and
+    /// `std::max(1, static_cast<int>(dfXSize + 0.5))`.
     pub fn integer_window(&self) -> ((isize, isize), (NonZeroUsize, NonZeroUsize)) {
         let size = |size: f64| {
             NonZeroUsize::new((size + 0.5).floor() as usize).unwrap_or(NonZeroUsize::MIN)
