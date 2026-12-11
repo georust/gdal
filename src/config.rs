@@ -23,10 +23,10 @@
 //! Refer to [GDAL `ConfigOptions`](https://trac.osgeo.org/gdal/wiki/ConfigOptions) for
 //! a full list of options.
 
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{CString, c_char, c_void};
 use std::sync::{LazyLock, Mutex};
 
-use gdal_sys::{CPLErr, CPLErrorNum, CPLGetErrorHandlerUserData};
+use gdal_sys::{CPLErr, CPLErrorNum};
 
 use crate::errors::{CplErrType, Result};
 use crate::utils::_string;
@@ -123,6 +123,14 @@ type PinnedErrorCallback = Box<Box<ErrorCallbackType>>;
 static ERROR_CALLBACK: LazyLock<Mutex<Option<PinnedErrorCallback>>> =
     LazyLock::new(Default::default);
 
+/// The user data pointer handed to GDAL, for GDAL versions where the global handler cannot fetch it
+/// reliably: before 3.12.4, `CPLGetErrorHandlerUserData()` answers the user data of a pushed
+/// handler when that one passes a debug message on (GDAL #14262). Gated on 3.13 since there are no
+/// patch level cfgs; the static works on the fixed 3.12.x too.
+#[cfg(not(any(all(major_ge_3, minor_ge_13), major_ge_4)))]
+static ERROR_CALLBACK_USER_DATA: std::sync::atomic::AtomicPtr<c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
 /// Set a custom error handler for GDAL.
 /// Could be overwritten by setting a thread-local error handler.
 ///
@@ -145,8 +153,15 @@ where
         let error_type: CplErrType = error_type.into();
 
         // reconstruct callback from user data pointer
-        let callback_raw = CPLGetErrorHandlerUserData();
-        let callback: &mut Box<ErrorCallbackType> = &mut *(callback_raw as *mut Box<_>);
+        #[cfg(any(all(major_ge_3, minor_ge_13), major_ge_4))]
+        let callback_raw = unsafe { gdal_sys::CPLGetErrorHandlerUserData() };
+        #[cfg(not(any(all(major_ge_3, minor_ge_13), major_ge_4)))]
+        let callback_raw = ERROR_CALLBACK_USER_DATA.load(std::sync::atomic::Ordering::Acquire);
+        if callback_raw.is_null() {
+            return;
+        }
+        let callback: &mut Box<ErrorCallbackType> =
+            unsafe { &mut *(callback_raw as *mut Box<ErrorCallbackType>) };
 
         callback(error_type, error_num, &error_msg);
     }
@@ -162,9 +177,16 @@ where
         Err(poison_error) => poison_error.into_inner(),
     };
 
+    let callback_raw = callback_ref as *mut _ as *mut c_void;
+
+    // Store before installing: GDAL runs the handler under its error mutex, which
+    // `CPLSetErrorHandlerEx` takes, so no handler still uses the old callback once it returns.
+    #[cfg(not(any(all(major_ge_3, minor_ge_13), major_ge_4)))]
+    ERROR_CALLBACK_USER_DATA.store(callback_raw, std::sync::atomic::Ordering::Release);
+
     // changing the error callback is fenced by the callback lock
     unsafe {
-        gdal_sys::CPLSetErrorHandlerEx(Some(error_handler), callback_ref as *mut _ as *mut c_void);
+        gdal_sys::CPLSetErrorHandlerEx(Some(error_handler), callback_raw);
     };
 
     // store callback in static variable so we avoid a dangling pointer
@@ -183,6 +205,9 @@ pub fn remove_error_handler() {
     unsafe {
         gdal_sys::CPLSetErrorHandler(None);
     };
+
+    #[cfg(not(any(all(major_ge_3, minor_ge_13), major_ge_4)))]
+    ERROR_CALLBACK_USER_DATA.store(std::ptr::null_mut(), std::sync::atomic::Ordering::Release);
 
     // drop callback
     callback_lock.take();

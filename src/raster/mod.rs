@@ -84,7 +84,7 @@ pub use rasterband::{
     Histogram, HlsEntry, PaletteInterpretation, RasterBand, RasterIOOptions, ResampleAlg,
     RgbaEntry, StatisticsAll, StatisticsMinMax,
 };
-pub use rasterize::{rasterize, BurnSource, MergeAlgorithm, OptimizeMode, RasterizeOptions};
+pub use rasterize::{BurnSource, MergeAlgorithm, OptimizeMode, RasterizeOptions, rasterize};
 pub use types::{AdjustedValue, GdalDataType, GdalType};
 pub use warp::reproject;
 

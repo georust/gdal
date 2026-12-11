@@ -4,6 +4,7 @@
 
 ### Breaking
 
+  - Adopt the Rust 2024 edition and raise the MSRV to 1.88
   - Drop support for GDAL <3.8 ([#716](https://github.com/georust/gdal/pull/716))
 
 ### Added
@@ -13,6 +14,10 @@
   - Bump bundled GDAL to 3.13 ([#724](https://github.com/georust/gdal/pull/724))
   - Add bindings for VRT APIs to gdal-sys ([#706](https://github.com/georust/gdal/pull/706))
   - Add `RasterIOOptions` and `FloatingPointWindow` to read rasters with sub-pixel precision (`RasterBand::read_as_with_options`, `RasterBand::read_into_slice_with_options`) ([#738](https://github.com/georust/gdal/pull/738))
+
+### Fixed
+
+  - `config::set_error_handler` no longer crashes with GDAL < 3.12.4 on a debug message that a pushed error handler passes on ([GDAL #14262](https://github.com/OSGeo/gdal/issues/14262))
 
 ## 0.19
 
