@@ -542,7 +542,7 @@ impl<'a> RasterBand<'a> {
     /// use gdal::raster::{FloatingPointWindow, RasterIOOptions};
     /// let dataset = Dataset::open("fixtures/m_3607824_se_17_1_20160620_sub.tif")?;
     /// let band1 = dataset.rasterband(1)?;
-    /// // two and a half pixels from the left, sampled into a buffer of 5 pixels
+    /// // a window 2.5 pixels wide, sampled into a buffer of 5 pixels
     /// let window = FloatingPointWindow::new(10.0, 20.0, 2.5, 1.0)?;
     /// let (offset, (width, height)) = window.integer_window();
     /// let options = RasterIOOptions::default().with_floating_point_window(window);
@@ -655,7 +655,7 @@ impl<'a> RasterBand<'a> {
     /// use gdal::raster::{FloatingPointWindow, RasterIOOptions};
     /// let dataset = Dataset::open("fixtures/m_3607824_se_17_1_20160620_sub.tif")?;
     /// let band1 = dataset.rasterband(1)?;
-    /// // two and a half pixels from the left, sampled into a buffer of 5 pixels
+    /// // a window 2.5 pixels wide, sampled into a buffer of 5 pixels
     /// let window = FloatingPointWindow::new(10.0, 20.0, 2.5, 1.0)?;
     /// let (offset, (width, height)) = window.integer_window();
     /// let options = RasterIOOptions::default().with_floating_point_window(window);
