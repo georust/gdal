@@ -97,6 +97,41 @@ fn test_read_raster_with_floating_point_window() {
 }
 
 #[test]
+fn test_read_raster_with_floating_point_window_outside_band() {
+    let dataset = Dataset::open(fixture("tinymarble.tif")).unwrap();
+    let rb = dataset.rasterband(1).unwrap();
+    let options = RasterIOOptions::default();
+    let (width, height) = rb.size();
+    let (width, height) = (width as f64, height as f64);
+
+    // up to the edge
+    for window in [
+        FloatingPointWindow::new(width - 1.4, 0.0, 1.4, 1.0).unwrap(),
+        FloatingPointWindow::new(0.0, height - 1.4, 1.0, 1.4).unwrap(),
+    ] {
+        rb.read_floating_point_window_as::<u8>(window, (1, 1), &options)
+            .unwrap();
+        rb.read_floating_point_window_into_slice(window, (1, 1), &mut [0u8], &options)
+            .unwrap();
+    }
+
+    // past the edge, while the integer window lies inside the band
+    for window in [
+        FloatingPointWindow::new(width - 1.0, 0.0, 1.4, 1.0).unwrap(),
+        FloatingPointWindow::new(0.0, height - 1.0, 1.0, 1.4).unwrap(),
+    ] {
+        assert!(matches!(
+            rb.read_floating_point_window_as::<u8>(window, (1, 1), &options),
+            Err(GdalError::BadArgument(_))
+        ));
+        assert!(matches!(
+            rb.read_floating_point_window_into_slice(window, (1, 1), &mut [0u8], &options),
+            Err(GdalError::BadArgument(_))
+        ));
+    }
+}
+
+#[test]
 fn test_floating_point_window_integer_window() {
     for (window, expected) in [
         ((20.75, 30.75, 2.0, 3.0), ((20, 30), (2, 3))),

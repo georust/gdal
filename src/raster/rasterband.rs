@@ -316,8 +316,8 @@ impl FloatingPointWindow {
     /// lines) and its size (`x_size` in pixels, `y_size` in lines).
     ///
     /// Returns `Err(GdalError::BadArgument)` unless all values are finite, the offsets are not
-    /// negative and the sizes are positive. Whether the window lies inside the band is checked by
-    /// GDAL when reading.
+    /// negative and the sizes are positive. Whether the window lies inside the band is checked
+    /// when reading, see [`RasterBand::read_floating_point_window_as`].
     pub fn new(x_off: f64, y_off: f64, x_size: f64, y_size: f64) -> Result<Self> {
         let valid_offset = |value: f64| value.is_finite() && value >= 0.0;
         let valid_size = |value: f64| value.is_finite() && value > 0.0;
@@ -370,6 +370,21 @@ impl FloatingPointWindow {
             (self.x_off as isize, self.y_off as isize),
             (size(self.x_size), size(self.y_size)),
         )
+    }
+
+    /// Returns `Err(GdalError::BadArgument)` unless this window lies inside a band of `band_size`.
+    ///
+    /// GDAL only checks the integer window. Outside the band, it would repeat the edge pixels.
+    fn check_inside(&self, band_size: (usize, usize)) -> Result<()> {
+        if self.x_off + self.x_size > band_size.0 as f64
+            || self.y_off + self.y_size > band_size.1 as f64
+        {
+            return Err(GdalError::BadArgument(format!(
+                "floating-point window with offset ({}, {}) and size ({}, {}) exceeds the band size ({}, {})",
+                self.x_off, self.y_off, self.x_size, self.y_size, band_size.0, band_size.1
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -542,6 +557,8 @@ impl<'a> RasterBand<'a> {
     /// Read data from a [`FloatingPointWindow`] of this band into a slice, where `T` implements
     /// [`GdalType`].
     ///
+    /// Returns `Err(GdalError::BadArgument)` if the window does not lie inside the band.
+    ///
     /// # Arguments
     /// * `window` - the window with sub-pixel precision
     /// * `size` - the desired size to read
@@ -575,6 +592,7 @@ impl<'a> RasterBand<'a> {
         buffer: &mut [T],
         options: &RasterIOOptions,
     ) -> Result<()> {
+        window.check_inside(self.size())?;
         let (offset, window_size) = window.integer_window();
         self.read_into_slice_with_extra_arg(
             offset,
@@ -660,6 +678,8 @@ impl<'a> RasterBand<'a> {
     /// Read a [`Buffer<T>`] from a [`FloatingPointWindow`] of this band, where `T` implements
     /// [`GdalType`].
     ///
+    /// Returns `Err(GdalError::BadArgument)` if the window does not lie inside the band.
+    ///
     /// # Arguments
     /// * `window` - the window with sub-pixel precision
     /// * `buffer_size` - the desired size of the 'Buffer'
@@ -690,6 +710,7 @@ impl<'a> RasterBand<'a> {
         shape: (usize, usize),
         options: &RasterIOOptions,
     ) -> Result<Buffer<T>> {
+        window.check_inside(self.size())?;
         let (offset, window_size) = window.integer_window();
         self.read_as_with_extra_arg(
             offset,
