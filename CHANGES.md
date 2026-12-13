@@ -18,6 +18,7 @@
 ### Fixed
 
   - `config::set_error_handler` no longer crashes with GDAL < 3.12.4 on a debug message that a pushed error handler passes on ([GDAL #14262](https://github.com/OSGeo/gdal/issues/14262))
+  - `gdal-src` allows any 0.x of `libsqlite3-sys` from 0.28, so that a bundled GDAL with `driver_sqlite` resolves alongside any newer `rusqlite` ([#741](https://github.com/georust/gdal/pull/741))
 
 ## 0.19
 
