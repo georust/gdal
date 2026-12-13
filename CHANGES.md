@@ -17,6 +17,7 @@
 
 ### Fixed
 
+  - `gdal-src` now detects Windows targets with `CARGO_CFG_WINDOWS` instead of comparing `CARGO_CFG_TARGET_FAMILY` to `"windows"`, which breaks when a target has several families ([#733](https://github.com/georust/gdal/issues/733))
   - `config::set_error_handler` no longer crashes with GDAL < 3.12.4 on a debug message that a pushed error handler passes on ([GDAL #14262](https://github.com/OSGeo/gdal/issues/14262))
 
 ## 0.19
