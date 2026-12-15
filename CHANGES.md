@@ -19,6 +19,10 @@
 
   - `config::set_error_handler` no longer crashes with GDAL < 3.12.4 on a debug message that a pushed error handler passes on ([GDAL #14262](https://github.com/OSGeo/gdal/issues/14262))
 
+### Fixed
+
+  - Avoid consuming the read cursor when iterating spatially filtered OpenFileGDB layers ([#708](https://github.com/georust/gdal/issues/708)).
+
 ## 0.19
 
 ### Breaking
