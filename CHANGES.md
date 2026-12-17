@@ -13,10 +13,12 @@
   - Add pre-built bindings for GDAL 3.13 ([#723](https://github.com/georust/gdal/pull/723))
   - Bump bundled GDAL to 3.13 ([#724](https://github.com/georust/gdal/pull/724))
   - Add bindings for VRT APIs to gdal-sys ([#706](https://github.com/georust/gdal/pull/706))
+  - Add `MDArray::scale` and `MDArray::offset`
   - Add `RasterIOOptions` and `FloatingPointWindow` to read rasters with sub-pixel precision (`RasterBand::read_floating_point_window_as`, `RasterBand::read_floating_point_window_into_slice`, `RasterBand::read_as_with_options`, `RasterBand::read_into_slice_with_options`) ([#738](https://github.com/georust/gdal/pull/738))
 
 ### Fixed
 
+  - `MDArray::spatial_reference` returns an error instead of panicking for an array without a spatial reference
   - `config::set_error_handler` no longer crashes with GDAL < 3.12.4 on a debug message that a pushed error handler passes on ([GDAL #14262](https://github.com/OSGeo/gdal/issues/14262))
 
 ## 0.19

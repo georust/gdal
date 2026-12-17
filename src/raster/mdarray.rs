@@ -15,8 +15,9 @@ use gdal_sys::{
     GDALGroupGetGroupNames, GDALGroupGetMDArrayNames, GDALGroupGetName, GDALGroupH,
     GDALGroupOpenGroup, GDALGroupOpenMDArray, GDALGroupRelease, GDALMDArrayGetAttribute,
     GDALMDArrayGetDataType, GDALMDArrayGetDimensionCount, GDALMDArrayGetDimensions,
-    GDALMDArrayGetNoDataValueAsDouble, GDALMDArrayGetSpatialRef, GDALMDArrayGetTotalElementsCount,
-    GDALMDArrayGetUnit, GDALMDArrayH, GDALMDArrayRelease, OSRDestroySpatialReference, VSIFree,
+    GDALMDArrayGetNoDataValueAsDouble, GDALMDArrayGetOffset, GDALMDArrayGetScale,
+    GDALMDArrayGetSpatialRef, GDALMDArrayGetTotalElementsCount, GDALMDArrayGetUnit, GDALMDArrayH,
+    GDALMDArrayRelease, OSRDestroySpatialReference, VSIFree,
 };
 
 #[cfg(feature = "ndarray")]
@@ -342,9 +343,16 @@ impl<'a> MDArray<'a> {
         }
     }
 
+    /// The spatial reference of the array.
+    ///
+    /// # Errors
+    /// Returns an error if the array has no spatial reference.
     pub fn spatial_reference(&self) -> Result<SpatialRef> {
         unsafe {
             let c_gdal_spatial_ref = GDALMDArrayGetSpatialRef(self.c_mdarray);
+            if c_gdal_spatial_ref.is_null() {
+                return Err(_last_null_pointer_err("GDALMDArrayGetSpatialRef"));
+            }
 
             let gdal_spatial_ref = SpatialRef::from_c_obj(c_gdal_spatial_ref);
 
@@ -352,6 +360,22 @@ impl<'a> MDArray<'a> {
 
             gdal_spatial_ref
         }
+    }
+
+    /// The scale of the array's values, e.g. from a netCDF `scale_factor`:
+    /// `unpacked = packed * scale + offset`.
+    pub fn scale(&self) -> Option<f64> {
+        let mut has_scale = 0;
+        let scale = unsafe { GDALMDArrayGetScale(self.c_mdarray, &mut has_scale) };
+        (has_scale != 0).then_some(scale)
+    }
+
+    /// The offset of the array's values, e.g. from a netCDF `add_offset`:
+    /// `unpacked = packed * scale + offset`.
+    pub fn offset(&self) -> Option<f64> {
+        let mut has_offset = 0;
+        let offset = unsafe { GDALMDArrayGetOffset(self.c_mdarray, &mut has_offset) };
+        (has_offset != 0).then_some(offset)
     }
 
     pub fn no_data_value_as_double(&self) -> Option<f64> {
@@ -1100,6 +1124,33 @@ mod tests {
         assert_eq!(spatial_ref.name().unwrap(), "NAD27 / UTM zone 11N");
 
         assert_eq!(spatial_ref.authority().unwrap(), "EPSG:26711");
+    }
+
+    #[test]
+    #[cfg_attr(feature = "gdal-src", ignore)]
+    fn test_scale_offset_and_missing_spatial_ref() {
+        let dataset_options = DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_MULTIDIM_RASTER,
+            allowed_drivers: None,
+            open_options: None,
+            sibling_files: None,
+        };
+        let dataset = Dataset::open_ex("fixtures/packed.nc", dataset_options).unwrap();
+        let root_group = dataset.root_group().unwrap();
+
+        let packed = root_group
+            .open_md_array("Band1", CslStringList::new())
+            .unwrap();
+        assert_eq!(packed.scale(), Some(0.5));
+        assert_eq!(packed.offset(), Some(10.));
+
+        // a coordinate variable is neither packed nor georeferenced
+        let lat = root_group
+            .open_md_array("lat", CslStringList::new())
+            .unwrap();
+        assert_eq!(lat.scale(), None);
+        assert_eq!(lat.offset(), None);
+        assert!(lat.spatial_reference().is_err());
     }
 
     #[test]
