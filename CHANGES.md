@@ -21,6 +21,10 @@
   - `MDArray::spatial_reference` returns an error instead of panicking for an array without a spatial reference
   - `config::set_error_handler` no longer crashes with GDAL < 3.12.4 on a debug message that a pushed error handler passes on ([GDAL #14262](https://github.com/OSGeo/gdal/issues/14262))
 
+### Fixed
+
+  - `Feature::set_field_datetime` now stores UTC values as UTC instead of an unknown timezone ([#732](https://github.com/georust/gdal/issues/732))
+
 ## 0.19
 
 ### Breaking
